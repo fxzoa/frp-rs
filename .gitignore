@@ -1,0 +1,31 @@
+# Rust build artifacts
+/target/
+**/*.rs.bk
+
+# Certificates & private keys
+certs/
+*.key
+*.crt
+*.pem
+*.p12
+*.pfx
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+frpc.toml
+frps.toml
+
+# Logs & temporary files
+*.log
+*.tmp
+tmp/
+
+# OS & Editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+*.swo

@@ -1,0 +1,376 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>any_tcp_proxy_rs 利用ガイド</title>
+  <style>
+    :root {
+      --bg: #f8fafc;
+      --surface: #ffffff;
+      --text: #0f172a;
+      --muted: #475569;
+      --border: #e2e8f0;
+      --accent: #0284c7;
+      --accent-soft: #e0f2fe;
+      --code-bg: #f1f5f9;
+      --ok: #059669;
+      --warn: #d97706;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 6px 0 14px 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: "Segoe UI", "BIZ UDPGothic", "Meiryo", "Yu Gothic UI", "Hiragino Kaku Gothic ProN", "Hiragino Sans", sans-serif;
+      font-size: 16px;
+      line-height: 1.68;
+    }
+    main {
+      width: 99%;
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: 8px 10px 14px 10px;
+    }
+    header {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 14px 16px;
+      margin-bottom: 10px;
+    }
+    h1 {
+      margin: 0 0 4px 0;
+      font-size: clamp(24px, 3vw, 32px);
+      line-height: 1.26;
+    }
+    .subtitle {
+      margin: 0;
+      color: var(--muted);
+      font-size: 0.95rem;
+    }
+    section {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 14px;
+      margin-bottom: 10px;
+    }
+    h2 {
+      margin: 0 0 8px 0;
+      font-size: clamp(20px, 2vw, 23px);
+      border-bottom: 2px solid var(--accent-soft);
+      padding-bottom: 4px;
+    }
+    h3 {
+      margin: 12px 0 6px 0;
+      font-size: 1.08rem;
+    }
+    p, ul, ol { margin: 6px 0; }
+    code {
+      font-family: "Cascadia Mono", "Consolas", "BIZ UDGothic", "Meiryo", ui-monospace, monospace;
+      font-size: 0.9rem;
+      background: var(--code-bg);
+      padding: 1px 5px;
+      border-radius: 4px;
+    }
+    pre {
+      font-family: "Cascadia Mono", "Consolas", "BIZ UDGothic", "Meiryo", ui-monospace, monospace;
+      font-size: 0.88rem;
+      background: #0f172a;
+      color: #f8fafc;
+      padding: 10px 12px;
+      border-radius: 6px;
+      overflow-x: auto;
+      margin: 6px 0 10px 0;
+      line-height: 1.5;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.93rem;
+      margin: 6px 0;
+    }
+    th, td {
+      border: 1px solid var(--border);
+      padding: 6px 10px;
+      text-align: left;
+    }
+    th { background: var(--bg); font-weight: 600; }
+    .note {
+      background: var(--accent-soft);
+      border-left: 4px solid var(--accent);
+      padding: 8px 10px;
+      border-radius: 4px;
+      margin: 8px 0;
+      font-size: 0.94rem;
+    }
+    .svg-wrap {
+      width: 100%;
+      overflow-x: auto;
+      margin: 8px 0;
+    }
+    svg text { font-family: inherit; }
+    .svg-mono {
+      font-family: "Cascadia Mono", "Consolas", "BIZ UDGothic", "Meiryo", ui-monospace, monospace;
+    }
+    @media print {
+      html { font-size: 11pt; }
+      h2, h3 { break-after: avoid; }
+      pre, table, .note, .svg-wrap { break-inside: avoid; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>any_tcp_proxy_rs 利用ガイド</h1>
+      <p class="subtitle">Rust 製・TLS + yamux 多重化による軽量 TCP リバースプロキシ（frps / frpc 互換構成）</p>
+    </header>
+
+    <section>
+      <h2>1. アーキテクチャ概要</h2>
+      <p>
+        <code>any_tcp_proxy_rs</code> は、NAT やファイアウォール配下のローカルサービス（Web サーバや RDP など）を、
+        パブリック IP を持つサーバ（<code>server</code> / frps 相当）経由で外部へ公開するための軽量 TCP リバースプロキシです。
+      </p>
+      <div class="svg-wrap">
+        <svg viewBox="0 0 880 210" width="100%" height="auto" xmlns="http://www.w3.org/2000/svg">
+          <!-- ローカル環境 -->
+          <rect x="10" y="15" width="235" height="175" rx="8" fill="#f8fafc" stroke="#64748b" stroke-width="1.6" />
+          <text x="127" y="36" text-anchor="middle" font-size="13" font-weight="bold" fill="#0f172a">ローカル環境 (社内PC)</text>
+          <rect x="25" y="48" width="205" height="50" rx="6" fill="#ffffff" stroke="#94a3b8" />
+          <text x="127" y="69" text-anchor="middle" font-size="12" font-weight="bold" fill="#0f172a">RDP Server</text>
+          <text x="127" y="87" text-anchor="middle" font-size="11" class="svg-mono" fill="#334155">Listen: 3389 (TCP)</text>
+          <line x1="127" y1="98" x2="127" y2="122" stroke="#475569" stroke-width="1.5" />
+          <polygon points="123,103 127,96 131,103" fill="#475569" />
+          <rect x="25" y="122" width="205" height="54" rx="6" fill="#e0f2fe" stroke="#0284c7" />
+          <text x="127" y="144" text-anchor="middle" font-size="12" font-weight="bold" fill="#0f172a">any_tcp_proxy client</text>
+          <text x="127" y="163" text-anchor="middle" font-size="11" class="svg-mono" fill="#0369a1">frpc.toml (→ 127.0.0.1:3389)</text>
+
+          <!-- ローカル -> frps -->
+          <line x1="245" y1="149" x2="345" y2="149" stroke="#0284c7" stroke-width="2.5" />
+          <polygon points="340,144 350,149 340,154" fill="#0284c7" />
+          <text x="295" y="138" text-anchor="middle" font-size="11" font-weight="bold" fill="#0284c7">wss:// (443)</text>
+          <text x="295" y="166" text-anchor="middle" font-size="10" fill="#475569">yamux 多重化</text>
+
+          <!-- 公開サーバ (frps) -->
+          <rect x="350" y="35" width="195" height="140" rx="8" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.8" />
+          <text x="447" y="58" text-anchor="middle" font-size="13" font-weight="bold" fill="#0f172a">公開サーバ (frps)</text>
+          <text x="447" y="80" text-anchor="middle" font-size="11" class="svg-mono" fill="#0f172a">frp.btczoa.app:443</text>
+          <text x="447" y="102" text-anchor="middle" font-size="11" class="svg-mono" fill="#0369a1">Listen: 127.0.0.1:3389</text>
+          <text x="447" y="122" text-anchor="middle" font-size="11" class="svg-mono" fill="#0369a1">SSH (Port 22)</text>
+          <text x="447" y="155" text-anchor="middle" font-size="11" fill="#475569">any_tcp_proxy_rs server</text>
+
+          <!-- HOME PC -> frps (SSH Tunnel) -->
+          <line x1="545" y1="149" x2="625" y2="149" stroke="#059669" stroke-width="2.5" />
+          <polygon points="550,144 540,149 550,154" fill="#059669" />
+          <text x="585" y="138" text-anchor="middle" font-size="11" font-weight="bold" fill="#059669">SSH Tunnel</text>
+          <text x="585" y="166" text-anchor="middle" font-size="10" class="svg-mono" fill="#475569">-L 3389:...:3389</text>
+
+          <!-- HOME PC -->
+          <rect x="630" y="15" width="235" height="175" rx="8" fill="#f8fafc" stroke="#64748b" stroke-width="1.6" />
+          <text x="747" y="36" text-anchor="middle" font-size="13" font-weight="bold" fill="#0f172a">HOME PC</text>
+          <rect x="645" y="48" width="205" height="50" rx="6" fill="#ffffff" stroke="#94a3b8" />
+          <text x="747" y="69" text-anchor="middle" font-size="12" font-weight="bold" fill="#0f172a">RDP Client</text>
+          <text x="747" y="87" text-anchor="middle" font-size="11" class="svg-mono" fill="#334155">→ 127.0.0.1:3389 へ接続</text>
+          <line x1="747" y1="98" x2="747" y2="122" stroke="#059669" stroke-width="1.5" />
+          <polygon points="743,117 747,124 751,117" fill="#059669" />
+          <rect x="645" y="122" width="205" height="54" rx="6" fill="#dcfce7" stroke="#059669" />
+          <text x="747" y="144" text-anchor="middle" font-size="12" font-weight="bold" fill="#0f172a">SSH Client</text>
+          <text x="747" y="163" text-anchor="middle" font-size="11" class="svg-mono" fill="#065f46">ローカル 3389 を Open</text>
+        </svg>
+      </div>
+
+      <h3>1.2 論理図（プロトコルスタック &amp; ハンドシェイク）</h3>
+      <div class="svg-wrap">
+        <svg viewBox="0 0 860 190" width="100%" height="auto" xmlns="http://www.w3.org/2000/svg">
+          <rect x="20" y="15" width="240" height="160" rx="8" fill="#f8fafc" stroke="#64748b" stroke-width="1.5" />
+          <text x="140" y="38" text-anchor="middle" font-size="13" font-weight="bold" fill="#0f172a">プロトコル階層</text>
+          <rect x="40" y="48" width="200" height="26" rx="4" fill="#e0f2fe" stroke="#0284c7" />
+          <text x="140" y="65" text-anchor="middle" font-size="12" class="svg-mono" fill="#0f172a">TCP Proxy (8000 / 3389)</text>
+          <rect x="40" y="80" width="200" height="26" rx="4" fill="#dcfce7" stroke="#059669" />
+          <text x="140" y="97" text-anchor="middle" font-size="12" class="svg-mono" fill="#0f172a">yamux (多重化ストリーム)</text>
+          <rect x="40" y="112" width="200" height="26" rx="4" fill="#fef3c7" stroke="#d97706" />
+          <text x="140" y="129" text-anchor="middle" font-size="12" class="svg-mono" fill="#0f172a">WebSocket (wss:// Binary)</text>
+          <rect x="40" y="144" width="200" height="24" rx="4" fill="#f1f5f9" stroke="#475569" />
+          <text x="140" y="160" text-anchor="middle" font-size="12" class="svg-mono" fill="#0f172a">TLS 1.2 / 1.3 (Port 443)</text>
+
+          <rect x="290" y="15" width="550" height="160" rx="8" fill="#f8fafc" stroke="#64748b" stroke-width="1.5" />
+          <text x="565" y="38" text-anchor="middle" font-size="13" font-weight="bold" fill="#0f172a">接続シーケンス（Step 1〜9）</text>
+          <text x="315" y="65" font-size="12" class="svg-mono" fill="#0f172a">1. Client ── TLS (OS CA / trustedCaFile) ──▶ Server</text>
+          <text x="315" y="88" font-size="12" class="svg-mono" fill="#0284c7">2. Client ── HTTP Upgrade (wss://) ───────▶ Server (101)</text>
+          <text x="315" y="111" font-size="12" class="svg-mono" fill="#059669">3. Client ── yamux [Step 3-5] Auth ────────▶ Server (AuthResp)</text>
+          <text x="315" y="134" font-size="12" class="svg-mono" fill="#d97706">4. Client ── yamux [Step 6-8] NewProxy ────▶ Server (Bind 8000/3389)</text>
+          <text x="315" y="157" font-size="12" class="svg-mono" fill="#334155">5. Client ◀═ yamux [Step 9] DataStream ═════▶ Server</text>
+        </svg>
+      </div>
+
+      <h3>1.3 インフラ構成図（Zscaler SSL インスペクション + GCP）</h3>
+      <div class="svg-wrap">
+        <svg viewBox="0 0 860 155" width="100%" height="auto" xmlns="http://www.w3.org/2000/svg">
+          <rect x="10" y="25" width="190" height="100" rx="8" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.5" />
+          <text x="105" y="48" text-anchor="middle" font-size="13" font-weight="bold" fill="#0f172a">社内 / ローカル PC</text>
+          <text x="105" y="70" text-anchor="middle" font-size="11" class="svg-mono" fill="#334155">OS Store (Zscaler CA)</text>
+          <text x="105" y="90" text-anchor="middle" font-size="11" class="svg-mono" fill="#334155">frpc (wss:// client)</text>
+          <text x="105" y="110" text-anchor="middle" font-size="11" class="svg-mono" fill="#475569">127.0.0.1:8000, 3389</text>
+
+          <line x1="200" y1="75" x2="290" y2="75" stroke="#d97706" stroke-width="2" />
+          <polygon points="285,70 295,75 285,80" fill="#d97706" />
+
+          <rect x="295" y="25" width="210" height="100" rx="8" fill="#fef3c7" stroke="#d97706" stroke-width="1.5" />
+          <text x="400" y="48" text-anchor="middle" font-size="13" font-weight="bold" fill="#92400e">Zscaler Cloud Proxy</text>
+          <text x="400" y="70" text-anchor="middle" font-size="11" fill="#78350f">SSL インスペクション (MITM)</text>
+          <text x="400" y="90" text-anchor="middle" font-size="11" class="svg-mono" fill="#78350f">wss:// (101) を透過</text>
+          <text x="400" y="110" text-anchor="middle" font-size="11" class="svg-mono" fill="#78350f">Port 443 Egress</text>
+
+          <line x1="505" y1="75" x2="595" y2="75" stroke="#0284c7" stroke-width="2" />
+          <polygon points="590,70 600,75 590,80" fill="#0284c7" />
+
+          <rect x="600" y="20" width="245" height="110" rx="8" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.8" />
+          <text x="722" y="44" text-anchor="middle" font-size="13" font-weight="bold" fill="#0f172a">GCP (vm-nanbjbank)</text>
+          <text x="722" y="66" text-anchor="middle" font-size="11" class="svg-mono" fill="#0369a1">frp.btczoa.app (us-central1-a)</text>
+          <text x="722" y="86" text-anchor="middle" font-size="11" class="svg-mono" fill="#0f172a">systemd: any_tcp_proxy_rs</text>
+          <text x="722" y="106" text-anchor="middle" font-size="11" class="svg-mono" fill="#059669">VPC FW: TCP 443, 8000, 3389</text>
+        </svg>
+      </div>
+    </section>
+
+    <section>
+      <h2>2. ビルド方法</h2>
+      <p>Rust (Cargo) 環境でリリースビルドを作成します。</p>
+      <pre>cd /mnt/d/rust/any_tcp_proxy_rs
+cargo build --release</pre>
+      <p>ビルド成果物は <code>target/release/any_tcp_proxy_rs</code> に生成されます。</p>
+    </section>
+
+    <section>
+      <h2>3. サーバ側（frps）の設定と起動</h2>
+      <h3>3.1 設定ファイル（frps.toml）</h3>
+      <pre>bindAddr = "0.0.0.0"
+bindPort = 443
+
+auth.method = "token"
+auth.token = "<YOUR_AUTH_TOKEN>"
+
+transport.tls.force = true
+transport.tls.certFile = "/opt/any_tcp_proxy_rs/server.crt"
+transport.tls.keyFile = "/opt/any_tcp_proxy_rs/server.key"</pre>
+      <h3>3.2 Let's Encrypt 正規証明書の取得（Zscaler 対策）</h3>
+      <p>自己署名証明書では Zscaler の SSL インスペクションにより <code>Access denied due to bad server certificate</code>（403）でブロックされるため、公開サーバ側では <code>certbot</code> で正規証明書を取得して <code>frps.toml</code> に指定します（取得した <code>fullchain.pem</code> / <code>privkey.pem</code> は同一ドメインであれば別サーバへコピーして再利用可能です）。</p>
+      <pre>sudo certbot certonly --standalone -d frp.btczoa.app --non-interactive --agree-tos --register-unsafely-without-email</pre>
+      <h3>3.3 起動コマンド</h3>
+      <pre>sudo /opt/any_tcp_proxy_rs/any_tcp_proxy_rs server -c /opt/any_tcp_proxy_rs/frps.toml</pre>
+      <div class="note">
+        <strong>ファイアウォール注意:</strong> 公開サーバ側のクラウドファイアウォール（GCP VPC 等）で、制御用ポート（<code>443</code>）および公開するプロキシポート（<code>8000</code>, <code>3389</code>）の TCP Ingress を許可してください。
+      </div>
+
+      <h3>1.2 論理図（プロトコルスタック &amp; ハンドシェイク）</h3>
+      <div class="svg-wrap">
+        <svg viewBox="0 0 860 190" width="100%" height="auto" xmlns="http://www.w3.org/2000/svg">
+          <rect x="20" y="15" width="240" height="160" rx="8" fill="#f8fafc" stroke="#64748b" stroke-width="1.5" />
+          <text x="140" y="38" text-anchor="middle" font-size="13" font-weight="bold" fill="#0f172a">プロトコル階層</text>
+          <rect x="40" y="48" width="200" height="26" rx="4" fill="#e0f2fe" stroke="#0284c7" />
+          <text x="140" y="65" text-anchor="middle" font-size="12" class="svg-mono" fill="#0f172a">TCP Proxy (8000 / 3389)</text>
+          <rect x="40" y="80" width="200" height="26" rx="4" fill="#dcfce7" stroke="#059669" />
+          <text x="140" y="97" text-anchor="middle" font-size="12" class="svg-mono" fill="#0f172a">yamux (多重化ストリーム)</text>
+          <rect x="40" y="112" width="200" height="26" rx="4" fill="#fef3c7" stroke="#d97706" />
+          <text x="140" y="129" text-anchor="middle" font-size="12" class="svg-mono" fill="#0f172a">WebSocket (wss:// Binary)</text>
+          <rect x="40" y="144" width="200" height="24" rx="4" fill="#f1f5f9" stroke="#475569" />
+          <text x="140" y="160" text-anchor="middle" font-size="12" class="svg-mono" fill="#0f172a">TLS 1.2 / 1.3 (Port 443)</text>
+
+          <rect x="290" y="15" width="550" height="160" rx="8" fill="#f8fafc" stroke="#64748b" stroke-width="1.5" />
+          <text x="565" y="38" text-anchor="middle" font-size="13" font-weight="bold" fill="#0f172a">接続シーケンス（Step 1〜9）</text>
+          <text x="315" y="65" font-size="12" class="svg-mono" fill="#0f172a">1. Client ── TLS (OS CA / trustedCaFile) ──▶ Server</text>
+          <text x="315" y="88" font-size="12" class="svg-mono" fill="#0284c7">2. Client ── HTTP Upgrade (wss://) ───────▶ Server (101)</text>
+          <text x="315" y="111" font-size="12" class="svg-mono" fill="#059669">3. Client ── yamux [Step 3-5] Auth ────────▶ Server (AuthResp)</text>
+          <text x="315" y="134" font-size="12" class="svg-mono" fill="#d97706">4. Client ── yamux [Step 6-8] NewProxy ────▶ Server (Bind 8000/3389)</text>
+          <text x="315" y="157" font-size="12" class="svg-mono" fill="#334155">5. Client ◀═ yamux [Step 9] DataStream ═════▶ Server</text>
+        </svg>
+      </div>
+
+      <h3>1.3 インフラ構成図（Zscaler SSL インスペクション + GCP）</h3>
+      <div class="svg-wrap">
+        <svg viewBox="0 0 860 155" width="100%" height="auto" xmlns="http://www.w3.org/2000/svg">
+          <rect x="10" y="25" width="190" height="100" rx="8" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.5" />
+          <text x="105" y="48" text-anchor="middle" font-size="13" font-weight="bold" fill="#0f172a">社内 / ローカル PC</text>
+          <text x="105" y="70" text-anchor="middle" font-size="11" class="svg-mono" fill="#334155">OS Store (Zscaler CA)</text>
+          <text x="105" y="90" text-anchor="middle" font-size="11" class="svg-mono" fill="#334155">frpc (wss:// client)</text>
+          <text x="105" y="110" text-anchor="middle" font-size="11" class="svg-mono" fill="#475569">127.0.0.1:8000, 3389</text>
+
+          <line x1="200" y1="75" x2="290" y2="75" stroke="#d97706" stroke-width="2" />
+          <polygon points="285,70 295,75 285,80" fill="#d97706" />
+
+          <rect x="295" y="25" width="210" height="100" rx="8" fill="#fef3c7" stroke="#d97706" stroke-width="1.5" />
+          <text x="400" y="48" text-anchor="middle" font-size="13" font-weight="bold" fill="#92400e">Zscaler Cloud Proxy</text>
+          <text x="400" y="70" text-anchor="middle" font-size="11" fill="#78350f">SSL インスペクション (MITM)</text>
+          <text x="400" y="90" text-anchor="middle" font-size="11" class="svg-mono" fill="#78350f">wss:// (101) を透過</text>
+          <text x="400" y="110" text-anchor="middle" font-size="11" class="svg-mono" fill="#78350f">Port 443 Egress</text>
+
+          <line x1="505" y1="75" x2="595" y2="75" stroke="#0284c7" stroke-width="2" />
+          <polygon points="590,70 600,75 590,80" fill="#0284c7" />
+
+          <rect x="600" y="20" width="245" height="110" rx="8" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.8" />
+          <text x="722" y="44" text-anchor="middle" font-size="13" font-weight="bold" fill="#0f172a">GCP (vm-nanbjbank)</text>
+          <text x="722" y="66" text-anchor="middle" font-size="11" class="svg-mono" fill="#0369a1">frp.btczoa.app (us-central1-a)</text>
+          <text x="722" y="86" text-anchor="middle" font-size="11" class="svg-mono" fill="#0f172a">systemd: any_tcp_proxy_rs</text>
+          <text x="722" y="106" text-anchor="middle" font-size="11" class="svg-mono" fill="#059669">VPC FW: TCP 443, 8000, 3389</text>
+        </svg>
+      </div>
+    </section>
+
+    <section>
+      <h2>4. クライアント側（frpc）の設定と起動</h2>
+      <h3>4.1 設定ファイル（frpc.toml）</h3>
+      <pre>serverAddr = "frp.btczoa.app"
+serverPort = 443
+
+auth.method = "token"
+auth.token = "<YOUR_AUTH_TOKEN>"
+
+transport.tls.enable = true
+# 任意のカスタムCA証明書（Zscaler Root CA等）を指定する場合
+# transport.tls.trustedCaFile = "zscaler-root-ca.pem"
+
+# HTTPプロキシ経由で接続する場合のみ有効化
+# transport.proxyURL = "http://user:password@proxy.example.com:8080"
+
+[[proxies]]
+name = "web-8000"
+type = "tcp"
+localIP = "127.0.0.1"
+localPort = 8000
+remotePort = 8000
+
+[[proxies]]
+name = "rdp-3389"
+type = "tcp"
+localIP = "127.0.0.1"
+localPort = 3389
+remotePort = 3389</pre>
+      <h3>4.2 起動コマンド</h3>
+      <pre>./target/release/any_tcp_proxy_rs client -c frpc.toml</pre>
+    </section>
+
+    <section>
+      <h2>5. トレースログとトラブルシューティング</h2>
+      <p>接続時はクライアント・サーバ双方に <code>[step 1]</code> 〜 <code>[step 9]</code> のトレースログが出力されます。</p>
+      <table>
+        <thead>
+          <tr><th>ステップ</th><th>クライアント側ログ</th><th>確認ポイント</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>TLS 接続</td><td><code>connected to frp.btczoa.app:443 (TLS)</code></td><td>443番ポートへの到達性・TLS証明書</td></tr>
+          <tr><td>Step 1〜2</td><td><code>opening / opened yamux control stream</code></td><td>yamux 多重化ストリームの確立</td></tr>
+          <tr><td>Step 3〜5</td><td><code>sending Auth</code> → <code>authenticated with server</code></td><td><code>auth.token</code> の一致</td></tr>
+          <tr><td>Step 6〜8</td><td><code>registering proxy</code> → <code>proxy '...' active</code></td><td>サーバ側での <code>remotePort</code> バインド成功</td></tr>
+          <tr><td>Step 9</td><td><code>entering yamux inbound stream loop</code></td><td>データ転送待機状態（正常稼働中）</td></tr>
+        </tbody>
+      </table>
+      <h3>サーバ側のリッスンポート確認</h3>
+      <pre>ss -tulpn | grep -E '443|8000|3389'</pre>
+    </section>
+  </main>
+</body>
+</html>
