@@ -4,13 +4,16 @@ mod protocol;
 mod server;
 mod ws;
 
+#[cfg(test)]
+mod e2e_tests;
+
 use anyhow::Result;
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
 use tracing_subscriber::EnvFilter;
 
 #[derive(Parser)]
-#[command(name = "any_tcp_proxy_rs", about = "Lightweight Rust TCP reverse proxy inspired by frp")]
+#[command(name = "frp-rs", about = "Lightweight Rust TCP reverse proxy inspired by frp")]
 struct Cli {
     #[command(subcommand)]
     command: Commands,

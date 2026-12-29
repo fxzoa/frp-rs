@@ -1,4 +1,4 @@
-# any_tcp_proxy_rs
+# frp-rs
 
 Lightweight Rust TCP reverse proxy inspired by `frp`, using **TLS + WebSocket (`wss://`) + `yamux`** multiplexing.
 
@@ -22,11 +22,11 @@ cargo build --release
 ### Server (`frps`)
 
 ```bash
-./target/release/any_tcp_proxy_rs server -c frps.toml
+./target/release/frp-rs server -c frps.toml
 ```
 
 ### Client (`frpc`)
 
 ```bash
-./target/release/any_tcp_proxy_rs client -c frpc.toml
+./target/release/frp-rs client -c frpc.toml
 ```
