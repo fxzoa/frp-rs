@@ -1,5 +1,5 @@
 use crate::config::{ClientConfig, ProxyConfig, ProxyType};
-use crate::protocol::{read_msg, write_msg, ControlMessage, DataStreamHeader};
+use crate::protocol::{drive_yamux_until, read_msg, write_msg, ControlMessage, DataStreamHeader};
 use anyhow::{anyhow, bail, Context, Result};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use futures::future::poll_fn;
@@ -11,6 +11,9 @@ use tokio_util::compat::{FuturesAsyncReadCompatExt, TokioAsyncReadCompatExt};
 use tracing::{error, info, warn};
 use url::Url;
 
+const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(30);
+const DEFAULT_PROXY_PORT: u16 = 8080;
+
 pub async fn run_client(cfg: ClientConfig) -> Result<()> {
     let tcp = connect_via_optional_proxy(&cfg).await?;
 
@@ -18,7 +21,7 @@ pub async fn run_client(cfg: ClientConfig) -> Result<()> {
         let io = connect_wss(&cfg, tcp).await?;
         run_session(io, cfg).await
     } else {
-        info!("connected to {}:{} (plain TCP)", cfg.server_addr, cfg.server_port);
+        info!("connected to {} (plain TCP)", cfg.target_addr());
         run_session(tcp, cfg).await
     }
 }
@@ -49,7 +52,7 @@ fn build_ws_url(host: &str, port: u16, raw_path: &str) -> String {
 }
 
 async fn connect_via_optional_proxy(cfg: &ClientConfig) -> Result<TcpStream> {
-    let target = format!("{}:{}", cfg.server_addr, cfg.server_port);
+    let target = cfg.target_addr();
     let Some(proxy_str) = cfg.proxy_url() else {
         return TcpStream::connect(&target)
             .await
@@ -58,7 +61,7 @@ async fn connect_via_optional_proxy(cfg: &ClientConfig) -> Result<TcpStream> {
 
     let url = Url::parse(proxy_str).with_context(|| format!("invalid proxyURL: {}", proxy_str))?;
     let proxy_host = url.host_str().ok_or_else(|| anyhow!("proxyURL missing host"))?;
-    let proxy_port = url.port_or_known_default().unwrap_or(8080);
+    let proxy_port = url.port_or_known_default().unwrap_or(DEFAULT_PROXY_PORT);
     let proxy_addr = format!("{}:{}", proxy_host, proxy_port);
 
     info!("connecting to {} via HTTP proxy {}", target, proxy_addr);
@@ -112,25 +115,17 @@ where
     };
     info!("[step 2] yamux control stream opened");
 
-    let token = cfg.auth_token();
+    let token = cfg.auth_token().unwrap_or_default();
     let proxies = cfg.proxies.clone();
-    let mut handshake_fut = Box::pin(perform_handshake(ctrl_stream, token, proxies));
-
-    let (ctrl_stream, proxy_map) = loop {
-        tokio::select! {
-            res = &mut handshake_fut => {
-                break res?;
-            }
-            inbound = poll_fn(|cx| conn.poll_next_inbound(cx)) => {
-                if inbound.is_none() {
-                    bail!("yamux connection closed during handshake");
-                }
-            }
-        }
-    };
+    let (ctrl_stream, proxy_map) = drive_yamux_until(
+        &mut conn,
+        perform_handshake(ctrl_stream, token, proxies),
+        "yamux connection closed during handshake",
+    )
+    .await?;
     info!("[step 9] entering yamux inbound stream loop");
 
-    tokio::spawn(run_keepalive(ctrl_stream, Duration::from_secs(30)));
+    tokio::spawn(run_keepalive(ctrl_stream, KEEPALIVE_INTERVAL));
 
     while let Some(inbound) = poll_fn(|cx| conn.poll_next_inbound(cx)).await {
         let inbound = inbound?;
@@ -192,47 +187,47 @@ async fn register_proxies(
             warn!("skipping unsupported proxy '{}' of type '{:?}'", p.name, p.proxy_type);
             continue;
         }
-        info!(
-            "[step 6] registering proxy '{}' (local={}:{}, remotePort={})",
-            p.name, p.local_ip, p.local_port, p.remote_port
-        );
-        if let Err(e) = write_msg(
-            ctrl_stream,
-            &ControlMessage::NewProxy {
-                name: p.name.clone(),
-                remote_port: p.remote_port,
-            },
-        )
-        .await
-        {
-            error!("[step 6] failed to send NewProxy for '{}': {:#}", p.name, e);
-            return Err(e);
-        }
-        info!("[step 7] waiting for NewProxyResp for '{}'", p.name);
-        let proxy_resp = match read_msg::<_, ControlMessage>(ctrl_stream).await {
-            Ok(msg) => msg,
-            Err(e) => {
-                error!("[step 7] failed to read NewProxyResp for '{}': {:#}", p.name, e);
-                return Err(e);
-            }
-        };
-        match proxy_resp {
-            ControlMessage::NewProxyResp { name, ok: true, .. } => {
-                info!("[step 8] proxy '{}' active (remotePort={})", name, p.remote_port);
-                proxy_map.insert(p.name.clone(), p.clone());
-            }
-            ControlMessage::NewProxyResp { name, ok: false, error } => {
-                let msg = error.unwrap_or_default();
-                error!("[step 8] failed to register proxy '{}': {}", name, msg);
-                bail!("failed to register proxy '{}': {}", name, msg);
-            }
-            other => {
-                error!("[step 8] unexpected NewProxyResp: {:?}", other);
-                bail!("unexpected NewProxyResp: {:?}", other);
-            }
-        }
+        register_single_proxy(ctrl_stream, p).await?;
+        proxy_map.insert(p.name.clone(), p.clone());
     }
     Ok(proxy_map)
+}
+
+async fn register_single_proxy(ctrl_stream: &mut yamux::Stream, p: &ProxyConfig) -> Result<()> {
+    info!(
+        "[step 6] registering proxy '{}' (local={}, remotePort={})",
+        p.name,
+        p.local_addr(),
+        p.remote_port
+    );
+    let req = ControlMessage::NewProxy {
+        name: p.name.clone(),
+        remote_port: p.remote_port,
+    };
+    write_msg(ctrl_stream, &req).await.map_err(|e| {
+        error!("[step 6] failed to send NewProxy for '{}': {:#}", p.name, e);
+        e
+    })?;
+    info!("[step 7] waiting for NewProxyResp for '{}'", p.name);
+    let proxy_resp = read_msg::<_, ControlMessage>(ctrl_stream).await.map_err(|e| {
+        error!("[step 7] failed to read NewProxyResp for '{}': {:#}", p.name, e);
+        e
+    })?;
+    match proxy_resp {
+        ControlMessage::NewProxyResp { name, ok: true, .. } => {
+            info!("[step 8] proxy '{}' active (remotePort={})", name, p.remote_port);
+            Ok(())
+        }
+        ControlMessage::NewProxyResp { name, ok: false, error } => {
+            let msg = error.unwrap_or_default();
+            error!("[step 8] failed to register proxy '{}': {}", name, msg);
+            bail!("failed to register proxy '{}': {}", name, msg);
+        }
+        other => {
+            error!("[step 8] unexpected NewProxyResp: {:?}", other);
+            bail!("unexpected NewProxyResp: {:?}", other);
+        }
+    }
 }
 
 async fn run_keepalive(mut ctrl_stream: yamux::Stream, interval: Duration) {
@@ -271,7 +266,7 @@ async fn handle_inbound_stream(mut inbound: yamux::Stream, map: HashMap<String, 
         warn!("unknown proxy_name '{}'", header.proxy_name);
         return;
     };
-    let local_addr = format!("{}:{}", proxy_cfg.local_ip, proxy_cfg.local_port);
+    let local_addr = proxy_cfg.local_addr();
     match TcpStream::connect(&local_addr).await {
         Ok(mut local_tcp) => {
             let mut inbound_compat = inbound.compat();
@@ -302,13 +297,4 @@ fn build_tls_connector(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn build_ws_url_normalizes_leading_slash() {
-        assert_eq!(build_ws_url("example.com", 443, "/"), "wss://example.com:443/");
-        assert_eq!(build_ws_url("example.com", 8443, "tunnel"), "wss://example.com:8443/tunnel");
-        assert_eq!(build_ws_url("example.com", 8443, "/tunnel"), "wss://example.com:8443/tunnel");
-    }
-}
+mod tests;

@@ -13,7 +13,7 @@ use std::path::PathBuf;
 use tracing_subscriber::EnvFilter;
 
 #[derive(Parser)]
-#[command(name = "frp-rs", about = "Lightweight Rust TCP reverse proxy inspired by frp")]
+#[command(name = "frp_rs", about = "Lightweight Rust TCP reverse proxy inspired by frp")]
 struct Cli {
     #[command(subcommand)]
     command: Commands,

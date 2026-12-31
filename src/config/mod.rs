@@ -108,9 +108,24 @@ fn load_toml_config<T: DeserializeOwned>(path: impl AsRef<Path>, label: &str) ->
     toml::from_str(&content).with_context(|| format!("failed to parse {} TOML", label))
 }
 
+fn auth_token_from(auth: Option<&AuthConfig>) -> Option<String> {
+    auth.and_then(|a| a.token.clone())
+        .filter(|s| !s.is_empty())
+}
+
+impl ProxyConfig {
+    pub fn local_addr(&self) -> String {
+        format!("{}:{}", self.local_ip, self.local_port)
+    }
+}
+
 impl ServerConfig {
     pub fn from_file(path: impl AsRef<Path>) -> Result<Self> {
         load_toml_config(path, "server")
+    }
+
+    pub fn listen_addr(&self) -> String {
+        format!("{}:{}", self.bind_addr, self.bind_port)
     }
 
     pub fn tls_config(&self) -> Option<&ServerTlsConfig> {
@@ -121,17 +136,18 @@ impl ServerConfig {
         self.transport.as_ref().map(|t| t.ws).unwrap_or(false)
     }
 
-    pub fn auth_token(&self) -> String {
-        self.auth
-            .as_ref()
-            .and_then(|a| a.token.clone())
-            .unwrap_or_default()
+    pub fn auth_token(&self) -> Option<String> {
+        auth_token_from(self.auth.as_ref())
     }
 }
 
 impl ClientConfig {
     pub fn from_file(path: impl AsRef<Path>) -> Result<Self> {
         load_toml_config(path, "client")
+    }
+
+    pub fn target_addr(&self) -> String {
+        format!("{}:{}", self.server_addr, self.server_port)
     }
 
     pub fn tls_config(&self) -> Option<&ClientTlsConfig> {
@@ -156,87 +172,10 @@ impl ClientConfig {
             .filter(|s| !s.is_empty())
     }
 
-    pub fn auth_token(&self) -> String {
-        self.auth
-            .as_ref()
-            .and_then(|a| a.token.clone())
-            .unwrap_or_default()
+    pub fn auth_token(&self) -> Option<String> {
+        auth_token_from(self.auth.as_ref())
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn server_config_defaults_and_accessors() {
-        let cfg: ServerConfig = toml::from_str(
-            r#"
-            bindPort = 7000
-            [auth]
-            method = "token"
-            token = "secret"
-            [transport]
-            ws = true
-            "#,
-        )
-        .unwrap();
-
-        assert_eq!(cfg.bind_addr, "0.0.0.0");
-        assert_eq!(cfg.bind_port, 7000);
-        assert!(cfg.ws_enabled());
-        assert_eq!(cfg.auth_token(), "secret");
-        assert!(cfg.tls_config().is_none());
-    }
-
-    #[test]
-    fn client_config_defaults_and_accessors() {
-        let cfg: ClientConfig = toml::from_str(
-            r#"
-            serverAddr = "example.com"
-            serverPort = 443
-            [transport]
-            proxyURL = ""
-            [transport.tls]
-            enable = true
-            [[proxies]]
-            name = "ssh"
-            localPort = 22
-            remotePort = 6000
-            "#,
-        )
-        .unwrap();
-
-        assert!(cfg.tls_enabled());
-        assert_eq!(cfg.ws_path(), "/");
-        assert_eq!(cfg.proxy_url(), None);
-        assert_eq!(cfg.auth_token(), "");
-        assert_eq!(cfg.proxies.len(), 1);
-        assert_eq!(cfg.proxies[0].proxy_type, ProxyType::Tcp);
-        assert_eq!(cfg.proxies[0].local_ip, "127.0.0.1");
-    }
-
-    #[test]
-    fn proxy_type_parses_tcp_and_unknown() {
-        let cfg: ClientConfig = toml::from_str(
-            r#"
-            serverAddr = "example.com"
-            serverPort = 443
-            [[proxies]]
-            name = "tcp-ok"
-            type = "tcp"
-            localPort = 22
-            remotePort = 6000
-            [[proxies]]
-            name = "udp-skip"
-            type = "udp"
-            localPort = 53
-            remotePort = 6053
-            "#,
-        )
-        .unwrap();
-
-        assert_eq!(cfg.proxies[0].proxy_type, ProxyType::Tcp);
-        assert_eq!(cfg.proxies[1].proxy_type, ProxyType::Unsupported);
-    }
-}
+mod tests;

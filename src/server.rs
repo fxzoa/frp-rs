@@ -1,5 +1,5 @@
 use crate::config::ServerConfig;
-use crate::protocol::{read_msg, write_msg, ControlMessage, DataStreamHeader};
+use crate::protocol::{drive_yamux_until, read_msg, write_msg, ControlMessage, DataStreamHeader};
 use anyhow::{anyhow, bail, Context, Result};
 use futures::future::poll_fn;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
@@ -16,8 +16,16 @@ use tokio_rustls::TlsAcceptor;
 use tokio_util::compat::{FuturesAsyncReadCompatExt, TokioAsyncReadCompatExt};
 use tracing::{error, info, warn};
 
+const STREAM_REQ_CHANNEL_CAP: usize = 128;
+const AUTH_REJECT_FLUSH_WAIT: Duration = Duration::from_millis(100);
+
+struct StreamRequest {
+    proxy_name: String,
+    user_tcp: TcpStream,
+}
+
 pub async fn run_server(cfg: ServerConfig) -> Result<()> {
-    let addr = format!("{}:{}", cfg.bind_addr, cfg.bind_port);
+    let addr = cfg.listen_addr();
     let listener = TcpListener::bind(&addr)
         .await
         .with_context(|| format!("failed to bind server on {}", addr))?;
@@ -76,7 +84,12 @@ fn build_tls_acceptor(cfg: &ServerConfig, addr: &str) -> Result<Option<TlsAccept
     }
 }
 
-async fn accept_ws_and_handle<S>(stream: S, peer: SocketAddr, token: String, scheme: &str) -> Result<()>
+async fn accept_ws_and_handle<S>(
+    stream: S,
+    peer: SocketAddr,
+    token: Option<String>,
+    scheme: &str,
+) -> Result<()>
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
@@ -92,12 +105,13 @@ where
     handle_client(io, token).await
 }
 
-async fn handle_client<S>(stream: S, expected_token: String) -> Result<()>
+async fn accept_and_authenticate_control_stream<S>(
+    conn: &mut yamux::Connection<tokio_util::compat::Compat<S>>,
+    expected_token: Option<String>,
+) -> Result<yamux::Stream>
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
-    let mut conn = yamux::Connection::new(stream.compat(), yamux::Config::default(), yamux::Mode::Server);
-
     info!("[step 1] waiting for inbound yamux control stream");
     let ctrl_stream = match poll_fn(|cx| conn.poll_next_inbound(cx)).await {
         Some(Ok(s)) => s,
@@ -112,21 +126,23 @@ where
     };
     info!("[step 2] inbound yamux control stream opened");
 
-    let mut auth_fut = Box::pin(authenticate_client(ctrl_stream, expected_token));
-    let ctrl_stream = loop {
-        tokio::select! {
-            res = &mut auth_fut => {
-                break res?;
-            }
-            inbound = poll_fn(|cx| conn.poll_next_inbound(cx)) => {
-                if inbound.is_none() {
-                    bail!("yamux connection closed during auth");
-                }
-            }
-        }
-    };
+    drive_yamux_until(
+        conn,
+        authenticate_client(ctrl_stream, expected_token),
+        "yamux connection closed during auth",
+    )
+    .await
+}
 
-    let (stream_req_tx, mut stream_req_rx) = mpsc::channel::<(String, TcpStream)>(128);
+async fn handle_client<S>(stream: S, expected_token: Option<String>) -> Result<()>
+where
+    S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
+    let mut conn =
+        yamux::Connection::new(stream.compat(), yamux::Config::default(), yamux::Mode::Server);
+    let ctrl_stream = accept_and_authenticate_control_stream(&mut conn, expected_token).await?;
+
+    let (stream_req_tx, mut stream_req_rx) = mpsc::channel::<StreamRequest>(STREAM_REQ_CHANNEL_CAP);
     let (ctrl_err_tx, mut ctrl_err_rx) = mpsc::channel::<anyhow::Error>(1);
     tokio::spawn(run_control_loop(ctrl_stream, stream_req_tx, ctrl_err_tx));
 
@@ -139,7 +155,7 @@ where
                 break;
             }
             req = stream_req_rx.recv() => {
-                let Some((proxy_name, user_tcp)) = req else { break; };
+                let Some(StreamRequest { proxy_name, user_tcp }) = req else { break; };
                 let outbound = poll_fn(|cx| conn.poll_new_outbound(cx)).await?;
                 tokio::spawn(relay_outbound_stream(outbound, proxy_name, user_tcp));
             }
@@ -158,109 +174,72 @@ where
 
 async fn authenticate_client(
     mut ctrl_stream: yamux::Stream,
-    expected_token: String,
+    expected_token: Option<String>,
 ) -> Result<yamux::Stream> {
     info!("[step 3] reading Auth message");
-    let auth_msg: ControlMessage = match read_msg(&mut ctrl_stream).await {
-        Ok(m) => m,
-        Err(e) => {
-            error!("[step 3] failed to read Auth message: {:#}", e);
-            return Err(e);
-        }
-    };
+    let auth_msg: ControlMessage = read_msg(&mut ctrl_stream).await.map_err(|e| {
+        error!("[step 3] failed to read Auth message: {:#}", e);
+        e
+    })?;
     info!("[step 4] received Auth message");
-    match auth_msg {
-        ControlMessage::Auth { token } => {
-            if !expected_token.is_empty() && token != expected_token {
-                error!("[step 4] authentication failed: invalid token");
-                if let Err(e) = write_msg(
-                    &mut ctrl_stream,
-                    &ControlMessage::AuthResp {
-                        ok: false,
-                        error: Some("invalid token".to_string()),
-                    },
-                )
-                .await
-                {
-                    warn!("[step 4] failed to send AuthResp (ok=false): {:#}", e);
-                } else {
-                    // Yield briefly while handle_client drives yamux so the client receives AuthResp.
-                    let _ = futures::io::AsyncWriteExt::close(&mut ctrl_stream).await;
-                    tokio::time::sleep(Duration::from_millis(100)).await;
-                }
-                bail!("authentication failed: invalid token");
-            }
-            info!("[step 5] sending AuthResp (ok=true)");
-            if let Err(e) = write_msg(
-                &mut ctrl_stream,
-                &ControlMessage::AuthResp {
-                    ok: true,
-                    error: None,
-                },
-            )
-            .await
-            {
-                error!("[step 5] failed to send AuthResp: {:#}", e);
-                return Err(e);
-            }
-            info!("[step 6] client authenticated");
-            Ok(ctrl_stream)
-        }
-        other => {
-            error!("[step 4] expected Auth message, got {:?}", other);
-            bail!("expected Auth message, got {:?}", other);
+
+    let ControlMessage::Auth { token } = auth_msg else {
+        error!("[step 4] expected Auth message, got {:?}", auth_msg);
+        bail!("expected Auth message, got {:?}", auth_msg);
+    };
+
+    if let Some(expected) = expected_token.as_deref() {
+        if token != expected {
+            send_auth_rejection(&mut ctrl_stream, "invalid token").await;
+            bail!("authentication failed: invalid token");
         }
     }
+
+    send_auth_ok(&mut ctrl_stream).await?;
+    info!("[step 6] client authenticated");
+    Ok(ctrl_stream)
+}
+
+async fn send_auth_rejection(ctrl_stream: &mut yamux::Stream, reason: &str) {
+    error!("[step 4] authentication failed: {}", reason);
+    let resp = ControlMessage::AuthResp {
+        ok: false,
+        error: Some(reason.to_string()),
+    };
+    if let Err(e) = write_msg(ctrl_stream, &resp).await {
+        warn!("[step 4] failed to send AuthResp (ok=false): {:#}", e);
+        return;
+    }
+    // Yield briefly while handle_client drives yamux so the client receives AuthResp.
+    let _ = futures::io::AsyncWriteExt::close(ctrl_stream).await;
+    tokio::time::sleep(AUTH_REJECT_FLUSH_WAIT).await;
+}
+
+async fn send_auth_ok(ctrl_stream: &mut yamux::Stream) -> Result<()> {
+    info!("[step 5] sending AuthResp (ok=true)");
+    let resp = ControlMessage::AuthResp {
+        ok: true,
+        error: None,
+    };
+    write_msg(ctrl_stream, &resp).await.map_err(|e| {
+        error!("[step 5] failed to send AuthResp: {:#}", e);
+        e
+    })
 }
 
 async fn run_control_loop(
     mut ctrl_stream: yamux::Stream,
-    stream_req_tx: mpsc::Sender<(String, TcpStream)>,
+    stream_req_tx: mpsc::Sender<StreamRequest>,
     ctrl_err_tx: mpsc::Sender<anyhow::Error>,
 ) {
     let mut active_listeners = Vec::new();
     loop {
         match read_msg::<_, ControlMessage>(&mut ctrl_stream).await {
             Ok(ControlMessage::NewProxy { name, remote_port }) => {
-                match TcpListener::bind(("0.0.0.0", remote_port)).await {
-                    Ok(proxy_listener) => {
-                        info!("registered proxy '{}' on 0.0.0.0:{}", name, remote_port);
-                        if let Err(e) = write_msg(
-                            &mut ctrl_stream,
-                            &ControlMessage::NewProxyResp {
-                                name: name.clone(),
-                                ok: true,
-                                error: None,
-                            },
-                        )
-                        .await
-                        {
-                            warn!("failed to send NewProxyResp (ok=true) for '{}': {:#}", name, e);
-                        }
-                        active_listeners.push(spawn_proxy_listener(
-                            proxy_listener,
-                            name,
-                            stream_req_tx.clone(),
-                        ));
-                    }
-                    Err(e) => {
-                        warn!("failed to bind proxy '{}' on {}: {}", name, remote_port, e);
-                        if let Err(write_err) = write_msg(
-                            &mut ctrl_stream,
-                            &ControlMessage::NewProxyResp {
-                                name: name.clone(),
-                                ok: false,
-                                error: Some(e.to_string()),
-                            },
-                        )
-                        .await
-                        {
-                            warn!(
-                                "failed to send NewProxyResp (ok=false) for '{}': {:#}",
-                                name, write_err
-                            );
-                        }
-                    }
+                if let Some(handle) =
+                    handle_new_proxy(&mut ctrl_stream, name, remote_port, &stream_req_tx).await
+                {
+                    active_listeners.push(handle);
                 }
             }
             Ok(ControlMessage::Ping) => {
@@ -283,17 +262,64 @@ async fn run_control_loop(
     }
 }
 
+async fn handle_new_proxy(
+    ctrl_stream: &mut yamux::Stream,
+    name: String,
+    remote_port: u16,
+    stream_req_tx: &mpsc::Sender<StreamRequest>,
+) -> Option<JoinHandle<()>> {
+    match TcpListener::bind(("0.0.0.0", remote_port)).await {
+        Ok(proxy_listener) => {
+            info!("registered proxy '{}' on 0.0.0.0:{}", name, remote_port);
+            send_new_proxy_resp(ctrl_stream, &name, true, None).await;
+            Some(spawn_proxy_listener(
+                proxy_listener,
+                name,
+                stream_req_tx.clone(),
+            ))
+        }
+        Err(e) => {
+            warn!("failed to bind proxy '{}' on {}: {}", name, remote_port, e);
+            send_new_proxy_resp(ctrl_stream, &name, false, Some(e.to_string())).await;
+            None
+        }
+    }
+}
+
+async fn send_new_proxy_resp(
+    ctrl_stream: &mut yamux::Stream,
+    name: &str,
+    ok: bool,
+    error: Option<String>,
+) {
+    let resp = ControlMessage::NewProxyResp {
+        name: name.to_string(),
+        ok,
+        error,
+    };
+    if let Err(e) = write_msg(ctrl_stream, &resp).await {
+        warn!(
+            "failed to send NewProxyResp (ok={}) for '{}': {:#}",
+            ok, name, e
+        );
+    }
+}
+
 fn spawn_proxy_listener(
     proxy_listener: TcpListener,
     pname: String,
-    tx: mpsc::Sender<(String, TcpStream)>,
+    tx: mpsc::Sender<StreamRequest>,
 ) -> JoinHandle<()> {
     tokio::spawn(async move {
         loop {
             match proxy_listener.accept().await {
                 Ok((user_tcp, user_addr)) => {
                     info!("proxy '{}' accepted {}", pname, user_addr);
-                    if tx.send((pname.clone(), user_tcp)).await.is_err() {
+                    let req = StreamRequest {
+                        proxy_name: pname.clone(),
+                        user_tcp,
+                    };
+                    if tx.send(req).await.is_err() {
                         break;
                     }
                 }
@@ -344,4 +370,73 @@ fn load_tls_config(cert_path: &str, key_path: &str) -> Result<rustls::ServerConf
         .with_single_cert(certs, key)
         .context("build rustls ServerConfig")?;
     Ok(cfg)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn handle_new_proxy_sends_error_resp_when_port_in_use() {
+        let occupied = TcpListener::bind(("0.0.0.0", 0)).await.unwrap();
+        let occupied_port = occupied.local_addr().unwrap().port();
+
+        let (server_io, client_io) = tokio::io::duplex(4096);
+        let mut server_conn = yamux::Connection::new(
+            server_io.compat(),
+            yamux::Config::default(),
+            yamux::Mode::Server,
+        );
+        let mut client_conn = yamux::Connection::new(
+            client_io.compat(),
+            yamux::Config::default(),
+            yamux::Mode::Client,
+        );
+
+        let (tx, _rx) = mpsc::channel::<StreamRequest>(4);
+        let server_task = tokio::spawn(async move {
+            let mut ctrl = poll_fn(|cx| server_conn.poll_next_inbound(cx))
+                .await
+                .unwrap()
+                .unwrap();
+            let res = drive_yamux_until(
+                &mut server_conn,
+                async {
+                    Ok(handle_new_proxy(&mut ctrl, "dup".to_string(), occupied_port, &tx).await)
+                },
+                "closed",
+            )
+            .await
+            .unwrap();
+            assert!(res.is_none());
+            // Keep driving yamux briefly so client receives the response frame.
+            let _ = tokio::time::timeout(
+                Duration::from_millis(50),
+                poll_fn(|cx| server_conn.poll_next_inbound(cx)),
+            )
+            .await;
+        });
+
+        let mut client_ctrl = poll_fn(|cx| client_conn.poll_new_outbound(cx))
+            .await
+            .unwrap();
+        let resp: ControlMessage = drive_yamux_until(
+            &mut client_conn,
+            read_msg(&mut client_ctrl),
+            "client closed",
+        )
+        .await
+        .unwrap();
+
+        match resp {
+            ControlMessage::NewProxyResp { name, ok, error } => {
+                assert_eq!(name, "dup");
+                assert!(!ok);
+                assert!(error.is_some());
+            }
+            other => panic!("expected NewProxyResp, got {:?}", other),
+        }
+
+        server_task.await.unwrap();
+    }
 }

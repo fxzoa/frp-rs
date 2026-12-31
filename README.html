@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>frp-rs 技術仕様書 &amp; 運用ガイド</title>
+  <title>frp_rs 技術仕様書 &amp; 運用ガイド</title>
   <style>
     :root {
       --bg: #f8fafc;
@@ -277,10 +277,10 @@
 <body>
   <main>
     <header class="hero">
-      <h1>frp-rs 技術仕様書 &amp; 運用ガイド</h1>
+      <h1>frp_rs 技術仕様書 &amp; 運用ガイド</h1>
       <p class="subtitle">Rust 製・WebSocket（<code>wss://</code> / <code>ws://</code>）+ <code>yamux</code> 多重化による軽量 TCP リバースプロキシ（Caddy 自動 HTTPS / SNI 終端対応）</p>
       <div class="badge-row">
-        <span class="badge badge-accent">crate: frp-rs v0.1.0</span>
+        <span class="badge badge-accent">crate: frp_rs v0.1.0</span>
         <span class="badge badge-ok">現行本番: Caddy TLS 終端 → 平文 ws:// (127.0.0.1:7000)</span>
         <span class="badge">Rust 2021 / Tokio / yamux 0.13</span>
         <span class="badge">Zscaler SSL インスペクション透過</span>
@@ -306,19 +306,19 @@
     <section id="ch1">
       <h2>1. 概要・目的</h2>
       <p>
-        <code>frp-rs</code>（旧称 <code>any_tcp_proxy_rs</code>）は、NAT や企業プロキシ（Zscaler 等）配下のローカル TCP サービス（RDP <code>3389</code>、開発用 Web <code>8000</code> など）を、公開サーバ経由で安全に到達可能にする Rust 製軽量 TCP リバースプロキシです。
+        <code>frp_rs</code>（旧称 <code>any_tcp_proxy_rs</code>）は、NAT や企業プロキシ（Zscaler 等）配下のローカル TCP サービス（RDP <code>3389</code>、開発用 Web <code>8000</code> など）を、公開サーバ経由で安全に到達可能にする Rust 製軽量 TCP リバースプロキシです。
         単一の WebSocket 接続上で <code>yamux</code> ストリーム多重化を行うことで、HTTP/1.1 Upgrade（<code>101 Switching Protocols</code>）を通す企業プロキシや SSL インスペクション環境でも双方向 TCP リレーを安定維持します。
       </p>
       <div class="grid-4">
         <div class="card">
           <div class="card-meta">構成刷新ポイント 1</div>
           <div class="card-title">Caddy TLS 終端 + 平文 <code>ws://</code></div>
-          <p>従来の単体 <code>frp-rs:443 (wss://)</code> から、前段に <strong>Caddy v2.11.9</strong> を配置して Let's Encrypt 証明書を自動管理し、バックエンド <code>frp-rs</code> へ <code>ws://127.0.0.1:7000</code> で転送する構成へ移行しました。</p>
+          <p>従来の単体 <code>frp_rs:443 (wss://)</code> から、前段に <strong>Caddy v2.11.9</strong> を配置して Let's Encrypt 証明書を自動管理し、バックエンド <code>frp_rs</code> へ <code>ws://127.0.0.1:7000</code> で転送する構成へ移行しました。</p>
         </div>
         <div class="card">
           <div class="card-meta">構成刷新ポイント 2</div>
           <div class="card-title">ポート 443 の SNI マルチドメイン共存</div>
-          <p>Caddy が SNI に基づいてドメインごとに自動振分するため、同一 VM の <code>TCP 443</code> 上で <code>frp.btczoa.app</code>（<code>frp-rs</code>）と <code>hs.btczoa.app</code>（<code>headscale-rs</code>）を無理なく共存できます。</p>
+          <p>Caddy が SNI に基づいてドメインごとに自動振分するため、同一 VM の <code>TCP 443</code> 上で <code>frp.btczoa.app</code>（<code>frp_rs</code>）と <code>hs.btczoa.app</code>（<code>headscale-rs</code>）を無理なく共存できます。</p>
         </div>
         <div class="card">
           <div class="card-meta">構成刷新ポイント 3</div>
@@ -340,7 +340,7 @@
 
       <div class="figure-box">
         <div class="figure-caption">図 2-1: 論理アーキテクチャ（プロトコル階層 &amp; サーバ側 3 トランスポートモード）</div>
-        <svg viewBox="0 0 1120 310" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="frp-rs 論理アーキテクチャ図">
+        <svg viewBox="0 0 1120 310" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="frp_rs 論理アーキテクチャ図">
           <!-- Left: Protocol Stack -->
           <rect x="8" y="8" width="334" height="294" rx="8" fill="#f8fafc" stroke="#64748b" stroke-width="1.5" />
           <text x="175" y="32" text-anchor="middle" font-size="14" font-weight="700" fill="#0f172a">プロトコルスタック（エンドツーエンド）</text>
@@ -366,7 +366,7 @@
 
           <!-- Right: 3 Server Transport Modes -->
           <rect x="360" y="8" width="752" height="294" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5" />
-          <text x="736" y="32" text-anchor="middle" font-size="14" font-weight="700" fill="#0f172a">サーバ側（frp-rs server）の 3 つのトランスポートモード（src/server.rs）</text>
+          <text x="736" y="32" text-anchor="middle" font-size="14" font-weight="700" fill="#0f172a">サーバ側（frp_rs server）の 3 つのトランスポートモード（src/server.rs）</text>
 
           <!-- Mode 1: Caddy + ws:// (Recommended) -->
           <rect x="376" y="46" width="720" height="82" rx="7" fill="#ecfdf5" stroke="#059669" stroke-width="1.8" />
@@ -374,7 +374,7 @@
           <text x="444" y="69" text-anchor="middle" font-size="11" font-weight="700" fill="#ffffff">推奨 / 現行本番</text>
           <text x="510" y="69" font-size="13" font-weight="700" fill="#0f172a">モード 1: Caddy TLS 終端 + 平文 WebSocket (ws://)</text>
           <text x="388" y="92" font-size="11.5" class="svg-mono" fill="#065f46">frps.toml: bindAddr="127.0.0.1", bindPort=7000, transport.ws=true, transport.tls.force=false</text>
-          <text x="388" y="113" font-size="11.5" fill="#334155">Client ── wss://:443 ──▶ Caddy (Let's Encrypt 自動更新 / flush_interval -1) ── ws://127.0.0.1:7000 ──▶ frp-rs</text>
+          <text x="388" y="113" font-size="11.5" fill="#334155">Client ── wss://:443 ──▶ Caddy (Let's Encrypt 自動更新 / flush_interval -1) ── ws://127.0.0.1:7000 ──▶ frp_rs</text>
 
           <!-- Mode 2: Standalone wss:// -->
           <rect x="376" y="138" width="720" height="74" rx="7" fill="#f0f9ff" stroke="#0284c7" stroke-width="1.4" />
@@ -382,7 +382,7 @@
           <text x="444" y="161" text-anchor="middle" font-size="11" font-weight="700" fill="#ffffff">単体公開</text>
           <text x="510" y="161" font-size="13" font-weight="700" fill="#0f172a">モード 2: 直接 TLS + WebSocket (wss://)</text>
           <text x="388" y="183" font-size="11.5" class="svg-mono" fill="#0369a1">frps.toml: bindAddr="0.0.0.0", bindPort=443, transport.tls.force=true, certFile/keyFile 指定</text>
-          <text x="388" y="202" font-size="11.5" fill="#334155">Client ── wss://:443 ──▶ frp-rs (tokio-rustls + tokio-tungstenite が直接 TLS/WS 終端)</text>
+          <text x="388" y="202" font-size="11.5" fill="#334155">Client ── wss://:443 ──▶ frp_rs (tokio-rustls + tokio-tungstenite が直接 TLS/WS 終端)</text>
 
           <!-- Mode 3: Plain TCP -->
           <rect x="376" y="222" width="720" height="68" rx="7" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.3" />
@@ -395,8 +395,8 @@
       </div>
 
       <div class="figure-box">
-        <div class="figure-caption">図 2-2: 物理・ネットワーク構成図（Zscaler 透過 → GCP VM 上の Caddy SNI 終端 + frp-rs / headscale-rs 共存 + SSH 経由 RDP）</div>
-        <svg viewBox="0 0 1120 340" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="frp-rs 物理インフラ構成図">
+        <div class="figure-caption">図 2-2: 物理・ネットワーク構成図（Zscaler 透過 → GCP VM 上の Caddy SNI 終端 + frp_rs / headscale-rs 共存 + SSH 経由 RDP）</div>
+        <svg viewBox="0 0 1120 340" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="frp_rs 物理インフラ構成図">
           <defs>
             <marker id="p-slate" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
               <path d="M 0 1 L 10 5 L 0 9 z" fill="#475569" />
@@ -423,7 +423,7 @@
           <line x1="115" y1="106" x2="115" y2="132" stroke="#475569" stroke-width="1.6" marker-start="url(#p-slate)" />
 
           <rect x="20" y="134" width="190" height="104" rx="6" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5" />
-          <text x="115" y="156" text-anchor="middle" font-size="12.5" font-weight="700" fill="#0f172a">frp-rs client (frpc)</text>
+          <text x="115" y="156" text-anchor="middle" font-size="12.5" font-weight="700" fill="#0f172a">frp_rs client (frpc)</text>
           <text x="115" y="176" text-anchor="middle" font-size="10.8" class="svg-mono" fill="#0369a1">wss://frp.btczoa.app:443/</text>
           <text x="115" y="195" text-anchor="middle" font-size="10.5" class="svg-mono" fill="#334155">OS Store (Zscaler CA)</text>
           <text x="115" y="213" text-anchor="middle" font-size="10.5" class="svg-mono" fill="#475569">or trustedCaFile / proxyURL</text>
@@ -465,7 +465,7 @@
           <text x="586" y="227" text-anchor="middle" font-size="10.2" class="svg-mono" fill="#334155">hs.btczoa.app</text>
           <text x="586" y="240" text-anchor="middle" font-size="9.5" fill="#64748b">別ドメイン共存</text>
 
-          <!-- Arrow Caddy -> frp-rs -->
+          <!-- Arrow Caddy -> frp_rs -->
           <line x1="660" y1="140" x2="700" y2="140" stroke="#059669" stroke-width="2" marker-end="url(#p-green)" />
           <text x="680" y="131" text-anchor="middle" font-size="9.8" font-weight="700" class="svg-mono" fill="#059669">ws://</text>
 
@@ -473,9 +473,9 @@
           <line x1="660" y1="229" x2="700" y2="229" stroke="#64748b" stroke-width="1.6" marker-end="url(#p-slate)" />
           <text x="680" y="220" text-anchor="middle" font-size="9.5" class="svg-mono" fill="#475569">http</text>
 
-          <!-- frp-rs server Box -->
+          <!-- frp_rs server Box -->
           <rect x="704" y="62" width="170" height="132" rx="7" fill="#ecfdf5" stroke="#059669" stroke-width="1.6" />
-          <text x="789" y="83" text-anchor="middle" font-size="12.5" font-weight="700" fill="#0f172a">frp-rs server</text>
+          <text x="789" y="83" text-anchor="middle" font-size="12.5" font-weight="700" fill="#0f172a">frp_rs server</text>
           <text x="789" y="100" text-anchor="middle" font-size="10.2" class="svg-mono" fill="#065f46">systemd: frp-rs.service</text>
           <text x="789" y="119" text-anchor="middle" font-size="10.5" class="svg-mono" fill="#0f172a">WS: 127.0.0.1:7000</text>
           <text x="789" y="137" text-anchor="middle" font-size="10" class="svg-mono" fill="#065f46">ws=true, tls.force=false</text>
@@ -525,7 +525,7 @@
 
       <div class="figure-box">
         <div class="figure-caption">図 3-1: TLS / WebSocket Upgrade → yamux 制御ハンドシェイク（Step 1〜9）→ 双方向 TCP リレーシーケンス</div>
-        <svg viewBox="0 0 1120 330" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="frp-rs 接続シーケンス図">
+        <svg viewBox="0 0 1120 330" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="frp_rs 接続シーケンス図">
           <defs>
             <marker id="s-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
               <path d="M 0 1 L 10 5 L 0 9 z" fill="#0284c7" />
@@ -543,13 +543,13 @@
 
           <!-- Participants -->
           <rect x="16" y="10" width="170" height="36" rx="6" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5" />
-          <text x="101" y="33" text-anchor="middle" font-size="12.5" font-weight="700" fill="#0f172a">frp-rs client</text>
+          <text x="101" y="33" text-anchor="middle" font-size="12.5" font-weight="700" fill="#0f172a">frp_rs client</text>
 
           <rect x="296" y="10" width="176" height="36" rx="6" fill="#fffbeb" stroke="#d97706" stroke-width="1.5" />
           <text x="384" y="33" text-anchor="middle" font-size="12.5" font-weight="700" fill="#92400e">Caddy (:443 TLS)</text>
 
           <rect x="596" y="10" width="194" height="36" rx="6" fill="#ecfdf5" stroke="#059669" stroke-width="1.5" />
-          <text x="693" y="33" text-anchor="middle" font-size="12.5" font-weight="700" fill="#065f46">frp-rs server (:7000)</text>
+          <text x="693" y="33" text-anchor="middle" font-size="12.5" font-weight="700" fill="#065f46">frp_rs server (:7000)</text>
 
           <rect x="914" y="10" width="190" height="36" rx="6" fill="#f1f5f9" stroke="#64748b" stroke-width="1.5" />
           <text x="1009" y="33" text-anchor="middle" font-size="12.5" font-weight="700" fill="#0f172a">利用側 TCP Client</text>
@@ -655,8 +655,8 @@
           <tr><th>コマンド</th><th>オプション</th><th>既定値</th><th>役割</th></tr>
         </thead>
         <tbody>
-          <tr><td><code>frp-rs server</code></td><td><code>-c, --config &lt;PATH&gt;</code></td><td><code>frps.toml</code></td><td>プロキシサーバ（frps 相当）として起動</td></tr>
-          <tr><td><code>frp-rs client</code></td><td><code>-c, --config &lt;PATH&gt;</code></td><td><code>frpc.toml</code></td><td>プロキシクライアント（frpc 相当）として起動</td></tr>
+          <tr><td><code>frp_rs server</code></td><td><code>-c, --config &lt;PATH&gt;</code></td><td><code>frps.toml</code></td><td>プロキシサーバ（frps 相当）として起動</td></tr>
+          <tr><td><code>frp_rs client</code></td><td><code>-c, --config &lt;PATH&gt;</code></td><td><code>frpc.toml</code></td><td>プロキシクライアント（frpc 相当）として起動</td></tr>
         </tbody>
       </table>
 
@@ -743,13 +743,19 @@ transport.tls.force = false</code></pre>
         </div>
         <div class="card">
           <div class="card-meta">前段リバースプロキシ: /etc/caddy/Caddyfile</div>
-          <div class="card-title">Caddy 自動 HTTPS / SNI 終端設定</div>
+          <div class="card-title">Caddy 自動 HTTPS / SNI 終端設定（<code>tls</code> ブロック省略＝Automatic HTTPS）</div>
           <pre><code>frp.btczoa.app {
     reverse_proxy 127.0.0.1:7000 {
         flush_interval -1
     }
+}
+
+web.btczoa.app {
+    reverse_proxy 127.0.0.1:8000 {
+        flush_interval -1
+    }
 }</code></pre>
-          <p>※ 同一 Caddyfile 内に <code>hs.btczoa.app</code> 等の別サイトブロックを並記すると、Caddy がドメインごとに証明書を自動発行・自動選択します。</p>
+          <p>※ ドメイン名のみ（<code>http://</code> なし）で記述すると Caddy の Automatic HTTPS（TCP 443 TLS 終端・HTTP-01 / TLS-ALPN-01 自動更新・80→443 リダイレクト）が自動有効化され、<code>127.0.0.1:7000</code> / <code>:8000</code> へ平文転送されます。同一ファイル内に <code>hs.btczoa.app</code> 等を並記して SNI 共存できます。</p>
         </div>
       </div>
 
@@ -786,7 +792,7 @@ remotePort = 3389</code></pre>
         </div>
         <div class="card">
           <div class="card-meta">代替構成（Caddy なし単体公開）: frps.toml</div>
-          <div class="card-title"><code>frp-rs</code> 単体での直接 <code>wss://</code> 終端</div>
+          <div class="card-title"><code>frp_rs</code> 単体での直接 <code>wss://</code> 終端</div>
           <pre><code>bindAddr = "0.0.0.0"
 bindPort = 443
 
@@ -808,7 +814,7 @@ transport.tls.keyFile = "/etc/letsencrypt/live/frp.btczoa.app/privkey.pem"</code
         <tbody>
           <tr><td><code>frps.toml</code></td><td><code>bindAddr</code> / <code>bindPort</code></td><td><code>0.0.0.0</code> / 必須</td><td>一般</td><td>サーバ待受アドレスとポート（Caddy 背後では <code>127.0.0.1:7000</code>）</td></tr>
           <tr><td><code>frps.toml</code></td><td><code>transport.ws</code></td><td><code>false</code></td><td>一般</td><td><code>tls.force = false</code> 時に平文 WebSocket（<code>ws://</code>）を有効化</td></tr>
-          <tr><td><code>frps.toml</code></td><td><code>transport.tls.force</code></td><td><code>false</code></td><td>一般</td><td><code>true</code> で <code>frp-rs</code> 自身が <code>wss://</code> を直接終端（<code>certFile</code> / <code>keyFile</code> 必須）</td></tr>
+          <tr><td><code>frps.toml</code></td><td><code>transport.tls.force</code></td><td><code>false</code></td><td>一般</td><td><code>true</code> で <code>frp_rs</code> 自身が <code>wss://</code> を直接終端（<code>certFile</code> / <code>keyFile</code> 必須）</td></tr>
           <tr><td><code>frps/frpc</code></td><td><code>auth.method</code> / <code>auth.token</code></td><td>なし（空許容）</td><td><strong>機密</strong></td><td>共有トークン認証。本番では 32 文字以上のランダム値を使用し Git 追跡外に保管</td></tr>
           <tr><td><code>frpc.toml</code></td><td><code>serverAddr</code> / <code>serverPort</code></td><td>必須 / 必須</td><td>一般</td><td>接続先ホスト名（SNI に使用）とポート（通常 <code>443</code>）</td></tr>
           <tr><td><code>frpc.toml</code></td><td><code>transport.wsPath</code></td><td><code>"/"</code></td><td>一般</td><td>WebSocket Upgrade パス（先頭 <code>/</code> を自動補完）</td></tr>
@@ -843,13 +849,13 @@ transport.tls.keyFile = "/etc/letsencrypt/live/frp.btczoa.app/privkey.pem"</code
     <section id="ch9">
       <h2>9. ビルド・デプロイ・疎通検証手順</h2>
       <h3>9.1 リリースビルド</h3>
-      <pre><code>cd /mnt/d/rust/frp-rs
+      <pre><code>cd /mnt/d/rust/frp_rs
 cargo build --release
-# 成果物: target/release/frp-rs</code></pre>
+# 成果物: target/release/frp_rs</code></pre>
 
       <h3>9.2 サーバ側 systemd ユニット例（/etc/systemd/system/frp-rs.service）</h3>
       <pre><code>[Unit]
-Description=frp-rs WebSocket TCP Reverse Proxy Server
+Description=frp_rs WebSocket TCP Reverse Proxy Server
 After=network-online.target
 Wants=network-online.target
 
@@ -889,7 +895,7 @@ curl -i -N --http1.1 --max-time 3 \
 # 期待結果: HTTP/1.1 101 Switching Protocols / Server: Caddy / Upgrade: websocket
 
 # 3. クライアント起動（社内 / ローカル PC）
-./target/release/frp-rs client -c frpc.toml</code></pre>
+./target/release/frp_rs client -c frpc.toml</code></pre>
     </section>
 
     <!-- Chapter 10 -->
@@ -915,7 +921,7 @@ curl -i -N --http1.1 --max-time 3 \
           <tr>
             <td>WebSocket 接続直後にハング／極端に遅延する</td>
             <td>Caddy の <code>reverse_proxy</code> に <code>flush_interval -1</code> が無い、または <code>frps.toml</code> の <code>transport.ws = true</code> が抜けている</td>
-            <td><code>/etc/caddy/Caddyfile</code> に <code>flush_interval -1</code> を追加し、<code>frp-rs</code> 起動ログに <code>Plain WebSocket (ws://) enabled</code> が出ていることを確認する。</td>
+            <td><code>/etc/caddy/Caddyfile</code> に <code>flush_interval -1</code> を追加し、<code>frp_rs</code> 起動ログに <code>Plain WebSocket (ws://) enabled</code> が出ていることを確認する。</td>
           </tr>
           <tr>
             <td>Zscaler 環境で <code>403 Access denied due to bad server certificate</code></td>
@@ -931,6 +937,11 @@ curl -i -N --http1.1 --max-time 3 \
             <td><code>[step 8] failed to register proxy ... Address already in use</code></td>
             <td>指定した <code>remotePort</code> が別プロセスまたは前回セッションと競合</td>
             <td>サーバ上で <code>sudo ss -tulpn | grep &lt;remotePort&gt;</code> を確認し、重複プロセス停止または <code>remotePort</code> 変更を行う。</td>
+          </tr>
+          <tr>
+            <td>平文 HTTP サーバ（<code>http.server</code> 等）で <code>400 Bad request version ('\x16\x03\x01...')</code></td>
+            <td><code>type = "tcp"</code> は生 TCP 転送で TLS 終端しないため、<code>https://</code>（または <code>.app</code> ドメインのブラウザ HSTS 強制昇格）による TLS ClientHello がそのまま届いている</td>
+            <td>Caddy に専用サブドメイン（<code>web.btczoa.app</code> → <code>reverse_proxy 127.0.0.1:8000</code>）を追加して HTTPS 終端する（公開時は公開ディレクトリ限定や <code>basic_auth</code> / IP 制限を併用）。</td>
           </tr>
           <tr>
             <td><code>type</code> に <code>udp</code> 等を指定しても転送されない</td>
@@ -950,7 +961,7 @@ curl -i -N --http1.1 --max-time 3 \
         </thead>
         <tbody>
           <tr>
-            <td><strong>frp-rs（本リポジトリ）</strong></td>
+            <td><strong>frp_rs（本リポジトリ）</strong></td>
             <td><code>https://github.com/fxzoa/frp-rs</code></td>
             <td>クリーン履歴で新規公開済みの独立リポジトリ（機密・バイナリ除外済み）。</td>
           </tr>
@@ -974,7 +985,7 @@ curl -i -N --http1.1 --max-time 3 \
     </section>
 
     <footer class="doc-footer">
-      frp-rs v0.1.0 技術仕様書 &amp; 運用ガイド — 最終更新: 2026-12-26（Caddy TLS 終端 + 平文 ws:// 構成同期版）
+      frp_rs v0.1.0 技術仕様書 &amp; 運用ガイド — 最終更新: 2026-12-26（Caddy TLS 終端 + 平文 ws:// 構成同期版）
     </footer>
   </main>
 </body>

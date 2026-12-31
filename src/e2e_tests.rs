@@ -38,24 +38,33 @@ async fn spawn_echo_server() -> (u16, JoinHandle<()>) {
     (port, handle)
 }
 
-async fn connect_with_retry(addr: &str) -> TcpStream {
+async fn retry_async<T, F, Fut>(label: &str, mut op: F) -> T
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = Option<T>>,
+{
     for _ in 0..40 {
-        if let Ok(stream) = TcpStream::connect(addr).await {
-            return stream;
+        if let Some(val) = op().await {
+            return val;
         }
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
-    panic!("timed out waiting for listener at {addr}");
+    panic!("timed out waiting for {label}");
+}
+
+async fn connect_with_retry(addr: &str) -> TcpStream {
+    retry_async(&format!("listener at {addr}"), || async {
+        TcpStream::connect(addr).await.ok()
+    })
+    .await
 }
 
 async fn connect_ws_with_retry(url: &str) -> tokio::io::DuplexStream {
-    for _ in 0..40 {
-        if let Ok((ws_stream, _)) = tokio_tungstenite::connect_async(url).await {
-            return ws_to_io(ws_stream);
-        }
-        tokio::time::sleep(Duration::from_millis(25)).await;
-    }
-    panic!("timed out waiting for WebSocket server at {url}");
+    retry_async(&format!("WebSocket server at {url}"), || async {
+        let (ws_stream, _) = tokio_tungstenite::connect_async(url).await.ok()?;
+        Some(ws_to_io(ws_stream))
+    })
+    .await
 }
 
 fn make_server_cfg(bind_port: u16, token: &str) -> ServerConfig {
@@ -109,7 +118,7 @@ async fn e2e_ws_echo_round_trip() {
     let proxy_addr = format!("127.0.0.1:{remote_port}");
     let mut user_stream = connect_with_retry(&proxy_addr).await;
 
-    let payload = b"hello frp-rs ws e2e";
+    let payload = b"hello frp_rs ws e2e";
     user_stream.write_all(payload).await.expect("write payload");
     user_stream.flush().await.expect("flush payload");
 
